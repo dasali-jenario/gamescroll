@@ -47,6 +47,7 @@ export function CreatePage() {
   const [previewHtml, setPreviewHtml] = useState<string | null>(null)
   const [myGames, setMyGames] = useState<UgcGameRow[]>([])
   const [showPlanOverlay, setShowPlanOverlay] = useState(false)
+  const [chatCollapsed, setChatCollapsed] = useState(false)
   const layoutPlan = useMemo(() => planFromDraft(draft), [draft])
   const previewUrl = useMemo(() => {
     if (previewHtml) return URL.createObjectURL(new Blob([previewHtml], { type: 'text/html' }))
@@ -54,6 +55,7 @@ export function CreatePage() {
     return null
   }, [previewHtml, draft?.html_url])
   const listRef = useRef<HTMLDivElement>(null)
+  const hasPreview = Boolean(previewUrl)
 
   useEffect(() => {
     return () => {
@@ -86,6 +88,17 @@ export function CreatePage() {
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
   }, [messages, busy])
+
+  useEffect(() => {
+    if (!hasPreview) {
+      setChatCollapsed(false)
+      return
+    }
+    if (typeof window.matchMedia !== 'function') return
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      setChatCollapsed(true)
+    }
+  }, [hasPreview, previewUrl])
 
   const sendMagicLink = async (e: FormEvent) => {
     e.preventDefault()
@@ -243,7 +256,15 @@ export function CreatePage() {
   }
 
   return (
-    <div className="create-page">
+    <div
+      className={[
+        'create-page',
+        user ? 'create-page-studio' : '',
+        user && hasPreview ? 'create-page-play' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
       <header className="create-top">
         <Link to="/" className="create-back">
           ← Feed
@@ -281,32 +302,56 @@ export function CreatePage() {
           {authMsg && <p className="create-hint">{authMsg}</p>}
         </form>
       ) : (
-        <div className="create-layout">
+        <div
+          className={[
+            'create-layout',
+            hasPreview ? 'has-preview' : '',
+            hasPreview && chatCollapsed ? 'chat-collapsed' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
           <section className="create-chat" aria-label="Creator chat">
-            <div className="create-limits">
-              Single-player · no backend · no saved state
-            </div>
-            <div className="create-messages" ref={listRef}>
-              {messages.map((m, i) => (
-                <div key={`${i}-${m.role}`} className={`bubble ${m.role}`}>
-                  {m.content}
-                </div>
-              ))}
-              {busy && <div className="bubble assistant">Working…</div>}
-            </div>
-            {error && <p className="create-error">{error}</p>}
-            <form className="create-composer" onSubmit={(e) => void send(e)}>
-              <input
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Describe your game or answer the question…"
-                disabled={busy}
-                aria-label="Message"
-              />
-              <button type="submit" className="create-primary" disabled={busy || !input.trim()}>
-                Send
+            {hasPreview && (
+              <button
+                type="button"
+                className="create-chat-toggle"
+                aria-expanded={!chatCollapsed}
+                aria-controls="create-chat-body"
+                onClick={() => setChatCollapsed((v) => !v)}
+              >
+                <span>{chatCollapsed ? 'Show prompt' : 'Hide prompt'}</span>
+                <span className="create-chat-toggle-hint">
+                  {chatCollapsed ? 'Edit' : 'Play'}
+                </span>
               </button>
-            </form>
+            )}
+            <div id="create-chat-body" className="create-chat-body">
+              <div className="create-limits">
+                Single-player · no backend · no saved state
+              </div>
+              <div className="create-messages" ref={listRef}>
+                {messages.map((m, i) => (
+                  <div key={`${i}-${m.role}`} className={`bubble ${m.role}`}>
+                    {m.content}
+                  </div>
+                ))}
+                {busy && <div className="bubble assistant">Working…</div>}
+              </div>
+              {error && <p className="create-error">{error}</p>}
+              <form className="create-composer" onSubmit={(e) => void send(e)}>
+                <input
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="Describe your game or answer the question…"
+                  disabled={busy}
+                  aria-label="Message"
+                />
+                <button type="submit" className="create-primary" disabled={busy || !input.trim()}>
+                  Send
+                </button>
+              </form>
+            </div>
           </section>
 
           <section className="create-side" aria-label="Preview and publish">

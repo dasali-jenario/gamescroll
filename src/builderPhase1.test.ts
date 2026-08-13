@@ -19,6 +19,19 @@ describe('Better Game Builder Phase 1 contracts', () => {
     expect(page).toContain('Layout / quality issues to fix')
   })
 
+  it('CreatePage collapses the prompt on mobile when a preview is ready', () => {
+    const page = readFileSync(join(root, 'src/pages/CreatePage.tsx'), 'utf8')
+    const css = readFileSync(join(root, 'src/styles/create.css'), 'utf8')
+    expect(page).toContain('chatCollapsed')
+    expect(page).toContain('Show prompt')
+    expect(page).toContain('Hide prompt')
+    expect(page).toContain("matchMedia('(max-width: 860px)')")
+    expect(page).toContain('create-chat-toggle')
+    expect(css).toContain('.create-layout.has-preview.chat-collapsed .create-chat-body')
+    expect(css).toContain('display: none')
+    expect(css).toContain('.create-page-play')
+  })
+
   it('wrap shell exposes GS.layoutFromPlan', () => {
     const wrap = readFileSync(join(root, 'src/lib/gameWrap.ts'), 'utf8')
     expect(wrap).toContain('GS.layoutFromPlan')

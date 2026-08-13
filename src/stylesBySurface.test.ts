@@ -29,6 +29,9 @@ describe('CSS by surface', () => {
     expect(readFileSync(join(root, 'src/styles/create.css'), 'utf8')).toContain(
       '.create-page',
     )
+    expect(readFileSync(join(root, 'src/styles/create.css'), 'utf8')).toContain(
+      '.create-chat-toggle',
+    )
     expect(readFileSync(join(root, 'src/styles/mod.css'), 'utf8')).toContain(
       '.mod-list',
     )
