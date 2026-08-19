@@ -24,4 +24,8 @@
   <FilesMatch "^(juice|playful)\.js$">
     Header set Cache-Control "public, max-age=300"
   </FilesMatch>
+  # Favicons keep stable names; do not pin them immutable for a year.
+  <FilesMatch "^(favicon.*|apple-touch-icon)\.(svg|png|ico)$">
+    Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
 </IfModule>

@@ -265,6 +265,18 @@ export function trackFeedHeartbeat(opts: {
   track('feed_heartbeat', feedTelemetryGauges(opts))
 }
 
+export function trackFeedTopPrefix(opts: {
+  visits: number
+  firstId: string
+  topN: number
+}): void {
+  track('feed_top_prefix', {
+    visits: opts.visits,
+    first_id: opts.firstId,
+    top_n: opts.topN,
+  })
+}
+
 /** Count an intentional next/prev navigation; heartbeat every N swipes. */
 export function noteFeedSwipe(opts: {
   feedLen: number

@@ -11,14 +11,19 @@ import {
 import {
   buildFeedBatch,
   getGameById,
+  shouldPrioritizeTopGames,
   type FeedItem,
   type Game,
 } from '../games'
 import { runFeedIntroReel } from '../lib/feedIntro'
 import { resolveFeedBoot } from '../lib/feedBoot'
 import { appendFeedWindow } from '../lib/feedWindow'
-import { fetchApprovedUgcGames, fetchUgcBySlug } from '../lib/ugc'
-import { trackVisit, trackFeedPruned } from '../metrics'
+import {
+  fetchApprovedUgcGames,
+  fetchTopGames,
+  fetchUgcBySlug,
+} from '../lib/ugc'
+import { trackFeedPruned, trackFeedTopPrefix, trackVisit } from '../metrics'
 import { readSharedGameParam } from '../share'
 
 const PREFETCH_WITHIN = 3
@@ -38,6 +43,7 @@ function indexFromScrollTop(el: HTMLElement): number {
 }
 
 function createInitialSession() {
+  const visits = trackVisit().visits
   const sharedParam = readSharedGameParam()
   const preferGame = sharedParam ? getGameById(sharedParam) ?? null : null
   const feed = buildFeedBatch(0, preferGame)
@@ -47,6 +53,7 @@ function createInitialSession() {
     preferGame,
     feed,
     waitingOnUgc,
+    visits,
   }
 }
 
@@ -72,10 +79,6 @@ export function useFeedSession({
   /** When set, prune/layout scrolls must land on this game id (not a stale index). */
   const pinGameIdRef = useRef<string | null>(null)
 
-  useEffect(() => {
-    trackVisit()
-  }, [])
-
   const boot = useMemo(() => createInitialSession(), [])
 
   const [feed, setFeed] = useState<FeedItem[]>(() => boot.feed)
@@ -90,18 +93,20 @@ export function useFeedSession({
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const { community, prefer } = await resolveFeedBoot({
+      const { community, prefer, topGames } = await resolveFeedBoot({
         preferGame: boot.preferGame,
         sharedParam: boot.sharedParam,
         fetchCommunity: fetchApprovedUgcGames,
         fetchShared: fetchUgcBySlug,
+        fetchTop: fetchTopGames,
+        prioritizeTop: shouldPrioritizeTopGames(boot.visits),
       })
       if (cancelled) return
       communityRef.current = community
 
-      if (prefer || community.length) {
+      if (prefer || community.length || topGames.length) {
         pendingPruneRef.current = false
-        const next = buildFeedBatch(0, prefer, community)
+        const next = buildFeedBatch(0, prefer, community, topGames)
         feedRefState.current = next
         setFeed(next)
         activeIndexRef.current = 0
@@ -110,6 +115,16 @@ export function useFeedSession({
           feedRef.current?.scrollTo({ top: 0 })
         })
         roundRef.current = 1
+        if (topGames.length) {
+          const firstId = next[0]?.game.id
+          if (firstId) {
+            trackFeedTopPrefix({
+              visits: boot.visits,
+              firstId,
+              topN: topGames.length,
+            })
+          }
+        }
       }
       setResolvingShare(false)
       setBootReady(true)
@@ -117,7 +132,7 @@ export function useFeedSession({
     return () => {
       cancelled = true
     }
-  }, [boot.preferGame, boot.sharedParam])
+  }, [boot.preferGame, boot.sharedParam, boot.visits])
 
   const appendBatch = useCallback((): number => {
     if (appendingRef.current) return 0

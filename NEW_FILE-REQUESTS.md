@@ -1,5 +1,55 @@
 # New file requests
 
+## 2026-08-19 — Top-game designation column
+
+### Requested files
+- `supabase/migrations/20260819160000_ugc_games_is_top_game.sql` — `ugc_games.is_top_game` boolean (default false) + partial index
+- Updates: `scripts/setup-supabase.mjs` (migrations list), `src/games.ts` (`buildFeedBatch` prefix), `src/lib/feedBoot.ts`, `src/lib/ugc.ts`, `src/lib/supabase.ts`, `src/hooks/useFeedSession.ts`, `src/metrics.ts`
+
+### Duplicate search
+- Grep `is_top_game|top_game|topGame|featured|priority` under `*.{ts,tsx,sql,mjs,md}` → none
+- Glob `supabase/migrations/*top*` / `*featured*` → none
+- Closest: `ugc_games.source` (`official` vs `user`) and `preferGame` pin on round 0; `plays`/`players` are counters, not curation; `gs_visits` tracks calendar-day visits but does not order the feed
+
+### Rationale
+New-player feed should open on curated high-performing games. Flag lives in Supabase so the set can change without regenerating `officialCatalog.ts`.
+
+## 2026-08-19 — Favicon size set from supplied mark
+
+### Requested files
+- `public/favicon.ico` — 16 / 32 / 48 ICO (legacy / Safari tab)
+- `public/favicon-16.png` — 16×16 tab
+- `public/favicon-48.png` — 48×48
+- `public/favicon-192.png` — Android / high-DPI
+- `public/favicon-512.png` — high-res / PWA
+- Replaced: `public/favicon-32.png`, `public/apple-touch-icon.png` (180×180) from the supplied mark
+- Removed: `public/favicon.svg` (old G mark would win over PNG)
+- Updates: `index.html` icon links
+
+### Duplicate search
+- Glob `public/{favicon*,apple-touch*}` → prior geometric-G SVG + 32/180 PNGs from this same favicon thread
+- Grep `favicon.svg|favicon-16|favicon-192|favicon.ico` → SVG was the only extra size; no ICO / 16 / 192 / 512
+- Closest: existing `favicon-32.png` + `apple-touch-icon.png` (wrong art); Capacitor Android launchers unchanged
+
+### Rationale
+Use the supplied stacked-game-cards mark at the usual browser / iOS / Android icon sizes instead of the earlier G SVG.
+
+## 2026-08-19 — Webapp favicon
+
+### Requested files
+- `public/favicon.svg` — geometric G + brand-mark-dot in paper/accent colors
+- `public/favicon-32.png` — raster tab fallback
+- `public/apple-touch-icon.png` — 180×180 iOS home-screen icon
+- Updates: `index.html` (icon + apple-touch + theme-color), `public/.htaccess` (favicon cache not immutable)
+
+### Duplicate search
+- Glob `**/{favicon*,icon*,apple-touch*}`, `**/*.{ico,svg,png,webp}` at repo root / `public/` → none
+- Grep `favicon|apple-touch-icon|rel=.icon|theme-color` under `*.{html,tsx,ts,json,md,xml}` → none (Vite `index.html` had title only)
+- Closest: CSS `.brand-mark` / `.brand-mark-dot` in `src/styles/feed.css` (in-app pill, not a file icon); Capacitor default Android launcher vectors under `android/app/src/main/res/` (robot, not Gamescroll mark)
+
+### Rationale
+Browser tabs and “Add to Home Screen” had no Gamescroll mark; SVG + PNG sizes reuse the paper `#f3eee4` / accent `#e85d04` brand-dot language.
+
 ## 2026-07-31 — Top bar Like / Share actions
 
 ### Requested files

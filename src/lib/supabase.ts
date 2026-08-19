@@ -50,4 +50,6 @@ export type UgcGameRow = {
   plays?: number
   /** Unique devices/players with ≥1 qualified play. */
   players?: number
+  /** Curated highlight for the new-player feed prefix. */
+  is_top_game?: boolean
 }

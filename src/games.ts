@@ -51,17 +51,36 @@ export function interleaveCommunity(
   return out
 }
 
+/** First N calendar-day visits get a shuffled top-game prefix. */
+export const NEW_PLAYER_VISIT_LIMIT = 3
+
+export function shouldPrioritizeTopGames(visits: number): boolean {
+  return visits > 0 && visits <= NEW_PLAYER_VISIT_LIMIT
+}
+
 /**
  * Build a shuffled batch of catalog games for the infinite feed.
  * `preferGame` pins a game first on round 0 (official or UGC).
  * `community` are approved UGC games interleaved into the batch.
+ * `topGames` on round 0 are shuffled onto the front before that interleave.
  */
 export function buildFeedBatch(
   round: number,
   preferGame?: Game | null,
   community: Game[] = [],
+  topGames: Game[] = [],
 ): FeedItem[] {
-  const mixed = interleaveCommunity(shuffleGames(games), community, 5)
+  const useTop = round === 0 && topGames.length > 0
+  const topIds = new Set(useTop ? topGames.map((game) => game.id) : [])
+  const prefix = useTop ? shuffleGames(topGames) : []
+  const restOfficial = useTop
+    ? shuffleGames(games.filter((game) => !topIds.has(game.id)))
+    : shuffleGames(games)
+  const communityRest = community.filter((game) => !topIds.has(game.id))
+  const mixed = [
+    ...prefix,
+    ...interleaveCommunity(restOfficial, communityRest, 5),
+  ]
 
   if (preferGame && round === 0) {
     const without = mixed.filter((game) => game.id !== preferGame.id)

@@ -1,4 +1,4 @@
-import type { Game } from '../games'
+import { getGameById, type Game } from '../games'
 import { getSupabase, type UgcGameRow, type UgcStatus } from './supabase'
 
 /** Columns needed to build a playable feed `Game` from a UGC row. */
@@ -51,6 +51,39 @@ export async function fetchApprovedUgcGames(limit = 40): Promise<Game[]> {
     .limit(limit)
   if (error || !data) return []
   return (data as UgcGameRow[]).map(ugcRowToGame).filter((g) => g.src)
+}
+
+/** Map designated top rows to playable feed games (official HTML, or UGC play URL). */
+export function topRowsToGames(rows: UgcGameRow[]): Game[] {
+  const out: Game[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (seen.has(row.slug)) continue
+    if (row.source === 'official') {
+      const official = getGameById(row.slug)
+      if (!official) continue
+      seen.add(row.slug)
+      out.push(official)
+      continue
+    }
+    const game = ugcRowToGame(row)
+    if (!game.src) continue
+    seen.add(row.slug)
+    out.push(game)
+  }
+  return out
+}
+
+export async function fetchTopGames(): Promise<Game[]> {
+  const sb = getSupabase()
+  if (!sb) return []
+  const { data, error } = await sb
+    .from('ugc_games')
+    .select(UGC_FEED_COLUMNS)
+    .eq('is_top_game', true)
+    .eq('status', 'approved')
+  if (error || !data) return []
+  return topRowsToGames(data as UgcGameRow[])
 }
 
 export async function fetchUgcBySlug(
