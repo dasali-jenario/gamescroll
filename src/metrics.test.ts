@@ -12,8 +12,10 @@ import {
   telemetryQueueSize,
   track,
   trackFeedPruned,
+  trackFeedTopPrefix,
   trackVisit,
 } from './metrics'
+import { shouldPrioritizeTopGames } from './games'
 
 afterEach(() => {
   resetTelemetryForTests()
@@ -28,12 +30,43 @@ describe('trackVisit', () => {
     expect(snap.visits).toBe(1)
     expect(trackVisit().uid).toBe(snap.uid)
   })
+
+  it('does not increment twice on the same calendar day', () => {
+    localStorage.clear()
+    expect(trackVisit().visits).toBe(1)
+    expect(trackVisit().visits).toBe(1)
+    expect(shouldPrioritizeTopGames(1)).toBe(true)
+  })
+
+  it('still qualifies on the third distinct calendar day', () => {
+    localStorage.clear()
+    localStorage.setItem('gs_visits', '2')
+    localStorage.setItem('gs_last_seen', '2000-1-1')
+    const snap = trackVisit()
+    expect(snap.visits).toBe(3)
+    expect(shouldPrioritizeTopGames(snap.visits)).toBe(true)
+  })
+
+  it('stops qualifying on the fourth distinct calendar day', () => {
+    localStorage.clear()
+    localStorage.setItem('gs_visits', '3')
+    localStorage.setItem('gs_last_seen', '2000-1-1')
+    const snap = trackVisit()
+    expect(snap.visits).toBe(4)
+    expect(shouldPrioritizeTopGames(snap.visits)).toBe(false)
+  })
 })
 
 describe('telemetry batcher', () => {
   it('queues events when a transport is installed', () => {
     setTelemetryTransportForTests(async () => {})
     track('feed_heartbeat', { feed_len: 26 })
+    expect(telemetryQueueSize()).toBe(1)
+  })
+
+  it('queues feed_top_prefix', () => {
+    setTelemetryTransportForTests(async () => {})
+    trackFeedTopPrefix({ visits: 1, firstId: 'pong', topN: 3 })
     expect(telemetryQueueSize()).toBe(1)
   })
 
