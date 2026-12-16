@@ -2262,6 +2262,42 @@ export const wave3Games = {
       }
       return best
     }
+    // route through already-eaten cells only, from the gap under the picture to the
+    // target, so ants never walk across blocks
+    function pathTo(t) {
+      const prev = new Map([[t, -1]]), q = [t]
+      let exit = -1
+      for (let h = 0; h < q.length && exit < 0; h++) {
+        const i = q[h], c = i % COLS, r = (i / COLS) | 0
+        if (r === ROWS - 1) { exit = i; break }
+        for (const [dc, dr] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
+          const nc = c + dc, nr = r + dr
+          if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue
+          const j = nr * COLS + nc
+          if (prev.has(j) || !grid[j].eaten) continue
+          prev.set(j, i); q.push(j)
+        }
+      }
+      const path = []
+      for (let i = exit < 0 ? t : exit; i >= 0; i = prev.get(i)) path.push(i)
+      return path // exit cell first, target last
+    }
+    function antRoute(a) {
+      const pts = []
+      const p0 = a.path[0]
+      const [ex] = cellCenter(p0 % COLS, 0)
+      const below = [ex, L.by + L.bh + L.cell * 0.75]
+      if (a.mode === 'go') {
+        pts.push(below)
+        for (const i of a.path) pts.push(cellCenter(i % COLS, (i / COLS) | 0))
+      } else {
+        for (let k = a.path.length - 2; k >= 0; k--) { const i = a.path[k]; pts.push(cellCenter(i % COLS, (i / COLS) | 0)) }
+        pts.push(below)
+        const [sx, sy] = slotCenter(a.slot)
+        pts.push([sx, sy - L.s * 0.2])
+      }
+      return pts
+    }
     function canProgress(b) {
       if (b.out > 0) return true
       if (b.left <= 0) return true
@@ -2303,8 +2339,8 @@ export const wave3Games = {
             const t = pickTarget(b.k, sx)
             if (t >= 0) {
               grid[t].claimed = true
-              b.left--; b.out++; b.release = 0.085
-              ants.push({ slot: i, box: b, k: b.k, cell: t, x: sx + rand(-L.s * 0.25, L.s * 0.25), y: sy - L.s * 0.3, mode: 'go', step: Math.random() * 6, sp: rand(300, 360) })
+              b.left--; b.out++; b.release = 0.22
+              ants.push({ slot: i, box: b, k: b.k, cell: t, path: pathTo(t), wi: 0, x: sx + rand(-L.s * 0.25, L.s * 0.25), y: sy - L.s * 0.3, mode: 'go', step: Math.random() * 6, sp: rand(95, 115) })
             }
           }
         }
@@ -2317,28 +2353,37 @@ export const wave3Games = {
       }
       for (let i = ants.length - 1; i >= 0; i--) {
         const a = ants[i]
-        let tx, ty
-        if (a.mode === 'go') { [tx, ty] = cellCenter(a.cell % COLS, (a.cell / COLS) | 0) }
-        else { [tx, ty] = slotCenter(a.slot); ty -= L.s * 0.2 }
+        a.step += dt * (a.mode === 'eat' ? 10 : 16)
+        if (a.mode === 'eat') {
+          // nibble for a moment before the block disappears
+          a.eatT -= dt
+          const g = grid[a.cell]
+          g.bite = Math.max(0.35, a.eatT / 0.45)
+          if (a.eatT <= 0) {
+            g.eaten = true; g.bite = 0.35
+            setScore(score + 1)
+            const [cx, cy] = cellCenter(a.cell % COLS, (a.cell / COLS) | 0)
+            burst(cx, cy, g.k, 4)
+            refreshOpen()
+            a.mode = 'back'; a.wi = 0
+          }
+          continue
+        }
+        const pts = antRoute(a)
+        const [tx, ty] = pts[Math.min(a.wi, pts.length - 1)]
         const dx = tx - a.x, dy = ty - a.y, d = Math.hypot(dx, dy)
         const mv = a.sp * dt * Math.max(1, L.cell / 22)
-        a.ang = Math.atan2(dy, dx); a.step += dt * 26
+        if (d > 0.5) a.ang = Math.atan2(dy, dx)
         if (d <= mv) {
           a.x = tx; a.y = ty
-          if (a.mode === 'go') {
-            const g = grid[a.cell]
-            g.eaten = true; g.bite = 1
-            setScore(score + 1)
-            burst(tx, ty, g.k, 4)
-            refreshOpen()
-            a.mode = 'back'
-          } else {
-            a.box.out--
-            ants.splice(i, 1)
+          a.wi++
+          if (a.wi >= pts.length) {
+            if (a.mode === 'go') { a.mode = 'eat'; a.eatT = 0.45 }
+            else { a.box.out--; ants.splice(i, 1) }
           }
         } else { a.x += dx / d * mv; a.y += dy / d * mv }
       }
-      for (const g of grid) if (g.bite > 0) g.bite = Math.max(0, g.bite - dt * 3)
+      for (const g of grid) if (g.eaten && g.bite > 0) g.bite = Math.max(0, g.bite - dt * 3)
       if (grid.every(g => g.eaten) && ants.length === 0) {
         state = 'clear'; stateT = 0
         for (let j = 0; j < NSLOT; j++) if (slots[j]) { const [sx, sy] = slotCenter(j); burst(sx, sy, slots[j].k, 10); slots[j] = null }
@@ -2469,6 +2514,11 @@ export const wave3Games = {
         const appear = Math.max(0, Math.min(1, intro * 2.2 - (ROWS - 1 - r) * 0.09))
         if (appear <= 0) continue
         const yy = y - (1 - appear) * 30
+        if (g.bite > 0) {
+          const sz = L.cell * g.bite
+          bead(x + (L.cell - sz) / 2, y + (L.cell - sz) / 2, sz, g.k, 1)
+          continue
+        }
         bead(x, yy, L.cell, g.k, appear)
         if (g.edible && state === 'play' && appear >= 1) {
           ctx.fillStyle = 'rgba(255,255,255,' + (0.1 + 0.08 * Math.sin(now / 200 + i)) + ')'
@@ -2541,10 +2591,14 @@ export const wave3Games = {
       if (stuckT > 0) {
         ctx.font = '900 18px "Segoe UI", sans-serif'
         ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(120,0,0,0.5)'; ctx.fillStyle = '#ffe3e3'
-        ctx.strokeText('No room for more ants!', W / 2, L.slotY - 16); ctx.fillText('No room for more ants!', W / 2, L.slotY - 16)
+        const msg = slots.every(Boolean) ? 'No room for more ants!' : 'The ants are stuck!'
+        ctx.strokeText(msg, W / 2, L.slotY - 16); ctx.fillText(msg, W / 2, L.slotY - 16)
       }
     }
+    // idle preview before the host starts: show the board fully, no drop-in
     loadLevel()
+    introT = 0
+    for (const col of tray) for (const b of col) b.pop = 1
 `,
   },
 }
