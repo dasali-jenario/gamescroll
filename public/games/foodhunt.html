@@ -258,7 +258,17 @@
         }
       }
     }
-    addEventListener('pointerdown', e => tapAt(e.clientX, e.clientY))
+    // commit a tap on release, and only if the finger barely moved, so a feed swipe
+    // that starts on the tray never places a colony
+    let downAt = null
+    addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY, t: performance.now() } })
+    addEventListener('pointercancel', () => { downAt = null })
+    addEventListener('pointerup', e => {
+      const d = downAt
+      downAt = null
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14 || performance.now() - d.t > 600) return
+      tapAt(d.x, d.y)
+    })
 
     function pickTarget(k, sx) {
       let best = -1, bd = 1e9
@@ -357,8 +367,11 @@
         if (window.Juice) Juice.shake(0.4)
         return
       }
-      const full = slots.every(Boolean)
-      if (full && slots.every(b => b.fly >= 1 && !canProgress(b))) {
+      // stuck: nothing in a slot can make progress and no new colony can help,
+      // either because every slot is taken or because the tray is empty
+      const used = slots.filter(Boolean)
+      const noMore = used.length === NSLOT || tray.every(c => !c.length)
+      if (used.length && noMore && ants.length === 0 && used.every(b => b.fly >= 1 && !canProgress(b))) {
         stuckT += dt
         if (stuckT > 0.8) die()
       } else stuckT = 0
@@ -550,6 +563,7 @@
         ctx.strokeText('No room for more ants!', W / 2, L.slotY - 16); ctx.fillText('No room for more ants!', W / 2, L.slotY - 16)
       }
     }
+    loadLevel()
 
     if (typeof layout === 'function') {
       try { layout() } catch (e) { console.error('[gamescroll] layout()', e) }
