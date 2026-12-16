@@ -1,5 +1,5 @@
-/** ~3 catalog batches (55 games × 3). Target window from simplification roadmap. */
-export const FEED_WINDOW_MAX = 165
+/** ~3 catalog batches (56 games × 3). Target window from simplification roadmap. */
+export const FEED_WINDOW_MAX = 168
 
 /** Cards kept above the active index so swipe-back still works after prune. */
 export const FEED_KEEP_BEHIND = 12

@@ -2091,4 +2091,514 @@ export const wave3Games = {
     reset()
 `,
   },
+  foodhunt: {
+    title: 'Food Hunt',
+    tip: 'Tap a colony to send its ants after their color',
+    bg: '#ffd1a1',
+    accent: '#ff6b3d',
+    body: `
+    // Food Hunt: food pictures made of colored blocks. Tap an ant colony to move it
+    // into one of five slots; its ants march out and eat blocks of their own color,
+    // working up from the bottom of the picture. Fill every slot with colonies that
+    // can't reach their color and the round is over.
+    const PAL = {
+      S: ['#4d96ff', '#7db4ff', '#2f6fd6'], G: ['#3fbf5a', '#74dd88', '#24903c'],
+      R: ['#ff4d5e', '#ff8792', '#c92a3a'], Y: ['#ffd43b', '#ffe88a', '#e0a800'],
+      W: ['#f4f5f7', '#ffffff', '#c5c8d0'], K: ['#40405a', '#6a6a88', '#25253a'],
+      P: ['#ff8fc7', '#ffbfe0', '#d95f9c'], O: ['#ff9f43', '#ffc58a', '#d9771c'],
+    }
+    const PICS = [
+      ['Fried egg', [
+        'SSSSSSSSSSSS', 'SSSWWWWSSSSS', 'SSWWWWWWWSSS', 'SWWWWWWWWWSS',
+        'SWWWYYYWWWWS', 'WWWYYYYYWWWS', 'WWWYYYYYWWWS', 'SWWWYYYWWWWS',
+        'SSWWWWWWWWSS', 'SSSWWWWWWSSS', 'SSSSSWWWSSSS', 'SSSSSSSSSSSS']],
+      ['Strawberry', [
+        'SSSSSGGSSSSS', 'SSSGGGGGGSSS', 'SSRGGRRGGRSS', 'SRRRRRRRRRRS',
+        'SRYRRRYRRYRS', 'SRRRRRRRRRRS', 'SRRYRRRYRRRS', 'SSRRRRRRRRSS',
+        'SSRRYRRRYRSS', 'SSSRRRRRRSSS', 'SSSSRRYRSSSS', 'SSSSSRRSSSSS']],
+    ]
+    const COLS = 12, ROWS = 12, NSLOT = 5, NCOL = 5
+    let L = {}, grid = [], slots = [], tray = [], ants = [], parts = [], pops = []
+    let level = 0, picName = '', state = 'play', stateT = 0, stuckT = 0, shakeSlots = 0, introT = 0
+    function rand(a, b) { return a + Math.random() * (b - a) }
+    function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = a[i]; a[i] = a[j]; a[j] = t } return a }
+
+    function layout() {
+      const top = 92
+      const s = Math.max(34, Math.min(56, (W - 24) / NSLOT - 10, H * 0.085))
+      const gap = (W - NSLOT * s) / (NSLOT + 1)
+      const trayY = H - 14 - s * 1.5
+      const slotY = trayY - s - 18
+      const boardH = Math.max(120, slotY - 46 - top)
+      const cell = Math.max(8, Math.floor(Math.min((W - 40) / COLS, boardH / ROWS)))
+      const bw = cell * COLS, bh = cell * ROWS
+      L = { s, gap, trayY, slotY, cell, bx: Math.round((W - bw) / 2), by: Math.round(top + Math.max(0, (boardH - bh) * 0.35)), bw, bh }
+    }
+    function onResize() { layout() }
+    function colX(i) { return L.gap + i * (L.s + L.gap) }
+    function slotCenter(i) { return [colX(i) + L.s / 2, L.slotY + L.s / 2] }
+    function cellCenter(c, r) { return [L.bx + (c + 0.5) * L.cell, L.by + (r + 0.5) * L.cell] }
+    function diePos() { return [W / 2, L.slotY + L.s / 2] }
+    function scorePos() { return [W / 2, L.by + L.bh] }
+
+    // open = eaten cells connected to the bottom edge; a block is edible when it
+    // touches the bottom edge or an open cell
+    function refreshOpen() {
+      const open = new Array(COLS * ROWS).fill(false)
+      const q = []
+      for (let c = 0; c < COLS; c++) { const i = (ROWS - 1) * COLS + c; if (grid[i].eaten) { open[i] = true; q.push(i) } }
+      while (q.length) {
+        const i = q.pop(), c = i % COLS, r = (i / COLS) | 0
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nc = c + dc, nr = r + dr
+          if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue
+          const j = nr * COLS + nc
+          if (!open[j] && grid[j].eaten) { open[j] = true; q.push(j) }
+        }
+      }
+      for (let i = 0; i < grid.length; i++) {
+        const g = grid[i], c = i % COLS, r = (i / COLS) | 0
+        g.edible = !g.eaten && (r === ROWS - 1 ||
+          (c > 0 && open[i - 1]) || (c < COLS - 1 && open[i + 1]) ||
+          (r > 0 && open[i - COLS]) || (r < ROWS - 1 && open[i + COLS]))
+      }
+    }
+    function depthMap() {
+      // rough "how buried" score: distance from the bottom through the picture
+      const d = new Array(COLS * ROWS).fill(1e9), q = []
+      for (let c = 0; c < COLS; c++) { const i = (ROWS - 1) * COLS + c; d[i] = 0; q.push(i) }
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h], c = i % COLS, r = (i / COLS) | 0
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nc = c + dc, nr = r + dr
+          if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue
+          const j = nr * COLS + nc
+          if (d[j] > d[i] + 1) { d[j] = d[i] + 1; q.push(j) }
+        }
+      }
+      return d
+    }
+
+    function loadLevel() {
+      const pic = PICS[level % PICS.length]
+      picName = pic[0]
+      grid = []
+      for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+        grid.push({ k: pic[1][r][c], eaten: false, claimed: false, edible: false, bite: 0 })
+      }
+      refreshOpen()
+      const d = depthMap()
+      const byColor = {}
+      grid.forEach((g, i) => { (byColor[g.k] = byColor[g.k] || []).push(d[i]) })
+      const chunks = []
+      const sizes = level === 0 ? [12, 15, 20] : [6, 8, 10, 12]
+      for (const k in byColor) {
+        const ds = byColor[k].sort((a, b) => a - b)
+        let i = 0
+        while (i < ds.length) {
+          let n = sizes[(Math.random() * sizes.length) | 0]
+          if (ds.length - (i + n) < 4) n = ds.length - i
+          let sum = 0
+          for (let j = i; j < i + n; j++) sum += ds[j]
+          chunks.push({ k, n, left: n, out: 0, depth: sum / n + rand(-2, 2) * (level === 0 ? 0.6 : 2.2) })
+          i += n
+        }
+      }
+      chunks.sort((a, b) => a.depth - b.depth)
+      tray = []
+      for (let i = 0; i < NCOL; i++) tray.push([])
+      // deal shallow colonies to the fronts of the columns first
+      chunks.forEach((ch, i) => tray[i % NCOL].push(ch))
+      for (const col of tray) for (const b of col) b.pop = 0
+      slots = new Array(NSLOT).fill(null)
+      ants = []
+      state = 'play'; stateT = 0; stuckT = 0; introT = 1.1
+    }
+    function reset() {
+      level = 0; parts = []; pops = []
+      loadLevel()
+      setScore(0)
+    }
+    function onHostStart() { reset() }
+    function die() { reset() }
+
+    function tapAt(x, y) {
+      if (GS.paused || state !== 'play') return
+      for (let i = 0; i < NCOL; i++) {
+        const col = tray[i]
+        if (!col.length) continue
+        const x0 = colX(i), y0 = L.trayY
+        if (x > x0 - 6 && x < x0 + L.s + 6 && y > y0 - 6 && y < y0 + L.s + 10) {
+          const free = slots.indexOf(null)
+          if (free < 0) { shakeSlots = 0.35; if (window.Juice) Juice.shake(0.3); return }
+          const b = col.shift()
+          b.fly = 0; b.fromX = x0 + L.s / 2; b.fromY = y0 + L.s / 2; b.release = 0.15
+          slots[free] = b
+          if (col[0]) col[0].pop = 0
+          return
+        }
+      }
+    }
+    // commit a tap on release, and only if the finger barely moved, so a feed swipe
+    // that starts on the tray never places a colony
+    let downAt = null
+    addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY, t: performance.now() } })
+    addEventListener('pointercancel', () => { downAt = null })
+    addEventListener('pointerup', e => {
+      const d = downAt
+      downAt = null
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14 || performance.now() - d.t > 600) return
+      tapAt(d.x, d.y)
+    })
+
+    function pickTarget(k, sx) {
+      let best = -1, bd = 1e9
+      for (let i = 0; i < grid.length; i++) {
+        const g = grid[i]
+        if (g.k !== k || !g.edible || g.claimed || g.eaten) continue
+        const [cx, cy] = cellCenter(i % COLS, (i / COLS) | 0)
+        const dd = Math.abs(cx - sx) * 0.6 + (L.by + L.bh - cy)
+        if (dd < bd) { bd = dd; best = i }
+      }
+      return best
+    }
+    // route through already-eaten cells only, from the gap under the picture to the
+    // target, so ants never walk across blocks
+    function pathTo(t) {
+      const prev = new Map([[t, -1]]), q = [t]
+      let exit = -1
+      for (let h = 0; h < q.length && exit < 0; h++) {
+        const i = q[h], c = i % COLS, r = (i / COLS) | 0
+        if (r === ROWS - 1) { exit = i; break }
+        for (const [dc, dr] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
+          const nc = c + dc, nr = r + dr
+          if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue
+          const j = nr * COLS + nc
+          if (prev.has(j) || !grid[j].eaten) continue
+          prev.set(j, i); q.push(j)
+        }
+      }
+      const path = []
+      for (let i = exit < 0 ? t : exit; i >= 0; i = prev.get(i)) path.push(i)
+      return path // exit cell first, target last
+    }
+    function antRoute(a) {
+      const pts = []
+      const p0 = a.path[0]
+      const [ex] = cellCenter(p0 % COLS, 0)
+      const below = [ex, L.by + L.bh + L.cell * 0.75]
+      if (a.mode === 'go') {
+        pts.push(below)
+        for (const i of a.path) pts.push(cellCenter(i % COLS, (i / COLS) | 0))
+      } else {
+        for (let k = a.path.length - 2; k >= 0; k--) { const i = a.path[k]; pts.push(cellCenter(i % COLS, (i / COLS) | 0)) }
+        pts.push(below)
+        const [sx, sy] = slotCenter(a.slot)
+        pts.push([sx, sy - L.s * 0.2])
+      }
+      return pts
+    }
+    function canProgress(b) {
+      if (b.out > 0) return true
+      if (b.left <= 0) return true
+      return grid.some(g => g.k === b.k && g.edible && !g.claimed && !g.eaten)
+    }
+    function burst(x, y, k, n) {
+      const c = PAL[k]
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, s = rand(40, 150)
+        parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 50, t: 0, life: rand(0.35, 0.7), c: c[i % 2], r: rand(1.5, 3.2) })
+      }
+    }
+
+    function tick(dt) {
+      if (introT > 0) introT -= dt
+      if (shakeSlots > 0) shakeSlots -= dt
+      for (const col of tray) if (col[0] && col[0].pop < 1) col[0].pop = Math.min(1, col[0].pop + dt * 5)
+      if (state === 'won') {
+        stateT += dt
+        if (stateT > 2.2) die()
+        return
+      }
+      if (state === 'clear') {
+        stateT += dt
+        if (stateT > 1.6) {
+          if (level + 1 >= PICS.length) { state = 'won'; stateT = 0 }
+          else { level++; loadLevel() }
+        }
+        return
+      }
+      for (let i = 0; i < NSLOT; i++) {
+        const b = slots[i]
+        if (!b) continue
+        if (b.fly < 1) { b.fly = Math.min(1, b.fly + dt * 4.5); continue }
+        if (b.left > 0) {
+          b.release -= dt
+          if (b.release <= 0) {
+            const [sx, sy] = slotCenter(i)
+            const t = pickTarget(b.k, sx)
+            if (t >= 0) {
+              grid[t].claimed = true
+              b.left--; b.out++; b.release = 0.22
+              ants.push({ slot: i, box: b, k: b.k, cell: t, path: pathTo(t), wi: 0, x: sx + rand(-L.s * 0.25, L.s * 0.25), y: sy - L.s * 0.3, mode: 'go', step: Math.random() * 6, sp: rand(95, 115) })
+            }
+          }
+        }
+        if (b.left <= 0 && b.out <= 0) {
+          const [sx, sy] = slotCenter(i)
+          burst(sx, sy, b.k, 14)
+          pops.push({ x: sx, y: sy - L.s * 0.6, t: 0, text: 'Done!', c: '#fff' })
+          slots[i] = null
+        }
+      }
+      for (let i = ants.length - 1; i >= 0; i--) {
+        const a = ants[i]
+        a.step += dt * (a.mode === 'eat' ? 10 : 16)
+        if (a.mode === 'eat') {
+          // nibble for a moment before the block disappears
+          a.eatT -= dt
+          const g = grid[a.cell]
+          g.bite = Math.max(0.35, a.eatT / 0.45)
+          if (a.eatT <= 0) {
+            g.eaten = true; g.bite = 0.35
+            setScore(score + 1)
+            const [cx, cy] = cellCenter(a.cell % COLS, (a.cell / COLS) | 0)
+            burst(cx, cy, g.k, 4)
+            refreshOpen()
+            a.mode = 'back'; a.wi = 0
+          }
+          continue
+        }
+        const pts = antRoute(a)
+        const [tx, ty] = pts[Math.min(a.wi, pts.length - 1)]
+        const dx = tx - a.x, dy = ty - a.y, d = Math.hypot(dx, dy)
+        const mv = a.sp * dt * Math.max(1, L.cell / 22)
+        if (d > 0.5) a.ang = Math.atan2(dy, dx)
+        if (d <= mv) {
+          a.x = tx; a.y = ty
+          a.wi++
+          if (a.wi >= pts.length) {
+            if (a.mode === 'go') { a.mode = 'eat'; a.eatT = 0.45 }
+            else { a.box.out--; ants.splice(i, 1) }
+          }
+        } else { a.x += dx / d * mv; a.y += dy / d * mv }
+      }
+      for (const g of grid) if (g.eaten && g.bite > 0) g.bite = Math.max(0, g.bite - dt * 3)
+      if (grid.every(g => g.eaten) && ants.length === 0) {
+        state = 'clear'; stateT = 0
+        for (let j = 0; j < NSLOT; j++) if (slots[j]) { const [sx, sy] = slotCenter(j); burst(sx, sy, slots[j].k, 10); slots[j] = null }
+        bump(10)
+        burst(W / 2, L.by + L.bh / 2, 'Y', 30)
+        pops.push({ x: W / 2, y: L.by + L.bh * 0.5, t: 0, text: picName + ' cleared! +10', c: '#ffe066', big: true })
+        if (window.Juice) Juice.shake(0.4)
+        return
+      }
+      // stuck: nothing in a slot can make progress and no new colony can help,
+      // either because every slot is taken or because the tray is empty
+      const used = slots.filter(Boolean)
+      const noMore = used.length === NSLOT || tray.every(c => !c.length)
+      if (used.length && noMore && ants.length === 0 && used.every(b => b.fly >= 1 && !canProgress(b))) {
+        stuckT += dt
+        if (stuckT > 0.8) die()
+      } else stuckT = 0
+    }
+
+    // ---------- drawing ----------
+    function bead(x, y, s, k, alpha) {
+      if (s < 3) return
+      const c = PAL[k]
+      ctx.globalAlpha = alpha == null ? 1 : alpha
+      ctx.fillStyle = c[2]
+      PF.rr(ctx, x + 0.5, y + 0.5, s - 1, s - 1, s * 0.28); ctx.fill()
+      ctx.fillStyle = c[0]
+      PF.rr(ctx, x + 0.5, y + 0.5, s - 1, s - 1 - s * 0.14, s * 0.28); ctx.fill()
+      ctx.fillStyle = c[1]
+      ctx.globalAlpha *= 0.7
+      PF.rr(ctx, x + s * 0.2, y + s * 0.14, s * 0.42, s * 0.2, s * 0.1); ctx.fill()
+      ctx.globalAlpha = 1
+    }
+    function colonyBox(x, y, s, k, label, opts) {
+      opts = opts || {}
+      const c = PAL[k]
+      ctx.save()
+      ctx.globalAlpha = opts.alpha == null ? 1 : opts.alpha
+      ctx.fillStyle = 'rgba(80,40,20,0.22)'
+      PF.rr(ctx, x + 2, y + 5, s, s, s * 0.24); ctx.fill()
+      ctx.fillStyle = c[2]
+      PF.rr(ctx, x, y, s, s, s * 0.24); ctx.fill()
+      const g = ctx.createLinearGradient(0, y, 0, y + s * 0.85)
+      g.addColorStop(0, c[1]); g.addColorStop(1, c[0])
+      ctx.fillStyle = g
+      PF.rr(ctx, x, y, s, s * 0.86, s * 0.24); ctx.fill()
+      // little nest door
+      ctx.fillStyle = 'rgba(0,0,0,0.22)'
+      ctx.beginPath(); ctx.ellipse(x + s / 2, y + s * 0.86, s * 0.18, s * 0.08, 0, Math.PI, 0); ctx.fill()
+      ctx.fillStyle = 'rgba(255,255,255,0.45)'
+      PF.rr(ctx, x + s * 0.14, y + s * 0.09, s * 0.36, s * 0.1, s * 0.05); ctx.fill()
+      if (label != null) {
+        ctx.font = '900 ' + Math.round(s * 0.42) + 'px "Segoe UI", sans-serif'
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+        ctx.lineWidth = Math.max(2.5, s * 0.08); ctx.lineJoin = 'round'
+        ctx.strokeStyle = k === 'W' || k === 'Y' ? 'rgba(60,60,80,0.75)' : 'rgba(0,0,0,0.35)'
+        ctx.fillStyle = '#fff'
+        ctx.strokeText(String(label), x + s / 2, y + s * 0.45)
+        ctx.fillText(String(label), x + s / 2, y + s * 0.45)
+      }
+      ctx.restore()
+    }
+    function drawAnt(a) {
+      const c = PAL[a.k]
+      const sz = Math.max(5, L.cell * 0.42)
+      ctx.save()
+      ctx.translate(a.x, a.y)
+      ctx.rotate(a.ang + Math.PI / 2)
+      ctx.strokeStyle = c[2]; ctx.lineWidth = Math.max(1, sz * 0.16); ctx.lineCap = 'round'
+      for (const s of [-1, 1]) for (let l = 0; l < 3; l++) {
+        const sw = Math.sin(a.step + l * 2.1 + (s > 0 ? Math.PI : 0)) * sz * 0.35
+        const ly = -sz * 0.15 + l * sz * 0.45
+        ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(s * sz * 0.95, ly + sw); ctx.stroke()
+      }
+      ctx.beginPath(); ctx.moveTo(-sz * 0.15, -sz * 0.9); ctx.lineTo(-sz * 0.5, -sz * 1.45); ctx.moveTo(sz * 0.15, -sz * 0.9); ctx.lineTo(sz * 0.5, -sz * 1.45); ctx.stroke()
+      ctx.fillStyle = c[2]
+      ctx.beginPath(); ctx.ellipse(0, sz * 0.85, sz * 0.48, sz * 0.62, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = c[0]
+      ctx.beginPath(); ctx.ellipse(0, sz * 0.8, sz * 0.42, sz * 0.55, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.ellipse(0, 0, sz * 0.26, sz * 0.32, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.arc(0, -sz * 0.62, sz * 0.38, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#fff'
+      ctx.beginPath(); ctx.arc(-sz * 0.17, -sz * 0.72, sz * 0.15, 0, Math.PI * 2); ctx.arc(sz * 0.17, -sz * 0.72, sz * 0.15, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#1b1b2a'
+      ctx.beginPath(); ctx.arc(-sz * 0.17, -sz * 0.78, sz * 0.08, 0, Math.PI * 2); ctx.arc(sz * 0.17, -sz * 0.78, sz * 0.08, 0, Math.PI * 2); ctx.fill()
+      if (a.mode === 'back') {
+        // carrying a crumb of the block home
+        const s = sz * 0.95
+        ctx.fillStyle = c[0]
+        PF.rr(ctx, -s / 2, -sz * 1.15 - s, s, s, s * 0.25); ctx.fill()
+        ctx.fillStyle = 'rgba(255,255,255,0.5)'
+        PF.rr(ctx, -s * 0.3, -sz * 1.1 - s, s * 0.45, s * 0.22, s * 0.1); ctx.fill()
+      }
+      ctx.restore()
+    }
+
+    function drawTable() {
+      const g = ctx.createLinearGradient(0, 0, 0, H)
+      g.addColorStop(0, '#ffe8cc'); g.addColorStop(1, '#ffd1a1')
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H)
+      ctx.fillStyle = 'rgba(255,140,90,0.10)'
+      const t = 34
+      for (let x = 0; x < W; x += t * 2) ctx.fillRect(x, 0, t, H)
+      for (let y = 0; y < H; y += t * 2) ctx.fillRect(0, y, W, t)
+      PF.dots(ctx, W, H, '#ffffff', 14, 0.5)
+    }
+
+    function draw(now) {
+      drawTable()
+      if (!grid.length) return
+      // picture frame
+      const pad = Math.max(6, L.cell * 0.45)
+      ctx.fillStyle = 'rgba(120,60,20,0.18)'
+      PF.rr(ctx, L.bx - pad + 3, L.by - pad + 6, L.bw + pad * 2, L.bh + pad * 2, 16); ctx.fill()
+      ctx.fillStyle = '#fff8ef'
+      PF.rr(ctx, L.bx - pad, L.by - pad, L.bw + pad * 2, L.bh + pad * 2, 16); ctx.fill()
+      ctx.fillStyle = '#f1e4d3'
+      PF.rr(ctx, L.bx - 2, L.by - 2, L.bw + 4, L.bh + 4, 6); ctx.fill()
+      const intro = introT > 0 ? 1 - introT / 1.1 : 1
+      for (let i = 0; i < grid.length; i++) {
+        const g = grid[i], c = i % COLS, r = (i / COLS) | 0
+        const x = L.bx + c * L.cell, y = L.by + r * L.cell
+        if (g.eaten) {
+          if (g.bite > 0) bead(x + L.cell * (1 - g.bite) / 2, y + L.cell * (1 - g.bite) / 2, L.cell * g.bite, g.k, g.bite)
+          continue
+        }
+        // blocks drop in row by row at the start of each picture
+        const appear = Math.max(0, Math.min(1, intro * 2.2 - (ROWS - 1 - r) * 0.09))
+        if (appear <= 0) continue
+        const yy = y - (1 - appear) * 30
+        if (g.bite > 0) {
+          const sz = L.cell * g.bite
+          bead(x + (L.cell - sz) / 2, y + (L.cell - sz) / 2, sz, g.k, 1)
+          continue
+        }
+        bead(x, yy, L.cell, g.k, appear)
+        if (g.edible && state === 'play' && appear >= 1) {
+          ctx.fillStyle = 'rgba(255,255,255,' + (0.1 + 0.08 * Math.sin(now / 200 + i)) + ')'
+          PF.rr(ctx, x + 1, y + 1, L.cell - 2, L.cell - 2, L.cell * 0.28); ctx.fill()
+        }
+      }
+      // slots
+      const shx = shakeSlots > 0 ? Math.sin(now / 25) * 4 * shakeSlots / 0.35 : 0
+      for (let i = 0; i < NSLOT; i++) {
+        const x = colX(i) + shx, y = L.slotY
+        ctx.fillStyle = 'rgba(140,80,40,0.16)'
+        PF.rr(ctx, x - 3, y - 3, L.s + 6, L.s + 8, L.s * 0.28); ctx.fill()
+        ctx.fillStyle = 'rgba(255,255,255,0.85)'
+        PF.rr(ctx, x, y, L.s, L.s, L.s * 0.24); ctx.fill()
+        const b = slots[i]
+        if (b) {
+          const k = b.fly, e = 1 - Math.pow(1 - k, 3)
+          const fx = b.fromX - L.s / 2 + (x - b.fromX + L.s / 2) * e
+          const fy = b.fromY - L.s / 2 + (y - b.fromY + L.s / 2) * e - Math.sin(k * Math.PI) * 30
+          const stuck = b.fly >= 1 && !canProgress(b)
+          colonyBox(fx, fy, L.s, b.k, b.left + b.out, { alpha: stuck ? 0.75 + 0.25 * Math.sin(now / 120) : 1 })
+        }
+      }
+      // tray: front colonies tappable, the next one peeks out behind
+      for (let i = 0; i < NCOL; i++) {
+        const col = tray[i], x = colX(i)
+        if (col[1]) colonyBox(x + L.s * 0.1, L.trayY + L.s * 0.62, L.s * 0.8, col[1].k, col[1].n, { alpha: 0.45 })
+        if (col[0]) {
+          const p = col[0].pop, sc = p < 1 ? 0.7 + 0.3 * (1 - Math.pow(1 - p, 3)) * (1 + Math.sin(p * 9) * 0.06) : 1
+          const s = L.s * sc
+          colonyBox(x + (L.s - s) / 2, L.trayY + (L.s - s) / 2, s, col[0].k, col[0].n)
+        }
+      }
+      for (const a of ants) drawAnt(a)
+      const dt = 1 / 60
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]
+        if (!GS.paused) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 380 * dt }
+        if (p.t > p.life) { parts.splice(i, 1); continue }
+        ctx.globalAlpha = 1 - p.t / p.life
+        ctx.fillStyle = p.c
+        ctx.fillRect(p.x - p.r, p.y - p.r, p.r * 2, p.r * 2)
+      }
+      ctx.globalAlpha = 1
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+      for (let i = pops.length - 1; i >= 0; i--) {
+        const p = pops[i]
+        if (!GS.paused) p.t += dt
+        const life = p.big ? 1.4 : 0.8
+        if (p.t > life) { pops.splice(i, 1); continue }
+        const k = p.t / life
+        ctx.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4)
+        ctx.font = (p.big ? '900 22px' : '800 14px') + ' "Segoe UI", sans-serif'
+        ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(70,30,10,0.55)'; ctx.fillStyle = p.c
+        ctx.strokeText(p.text, p.x, p.y - k * 26); ctx.fillText(p.text, p.x, p.y - k * 26)
+      }
+      ctx.globalAlpha = 1
+      ctx.font = '800 13px "Segoe UI", sans-serif'
+      ctx.fillStyle = 'rgba(120,60,20,0.75)'
+      ctx.fillText('Level ' + (level + 1) + ' of ' + PICS.length + ' · ' + picName, W / 2, 72)
+      if (state === 'won') {
+        const k = Math.min(1, stateT * 3)
+        ctx.fillStyle = 'rgba(255,248,239,' + (0.85 * k) + ')'
+        PF.rr(ctx, W * 0.12, H * 0.36, W * 0.76, 96, 22); ctx.fill()
+        ctx.font = '900 26px "Segoe UI", sans-serif'; ctx.fillStyle = '#ff6b3d'
+        ctx.fillText('All snacks eaten!', W / 2, H * 0.36 + 38)
+        ctx.font = '700 15px "Segoe UI", sans-serif'; ctx.fillStyle = '#7a4a2a'
+        ctx.fillText('Score ' + score, W / 2, H * 0.36 + 68)
+      }
+      if (stuckT > 0) {
+        ctx.font = '900 18px "Segoe UI", sans-serif'
+        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(120,0,0,0.5)'; ctx.fillStyle = '#ffe3e3'
+        const msg = slots.every(Boolean) ? 'No room for more ants!' : 'The ants are stuck!'
+        ctx.strokeText(msg, W / 2, L.slotY - 16); ctx.fillText(msg, W / 2, L.slotY - 16)
+      }
+    }
+    // idle preview before the host starts: show the board fully, no drop-in
+    loadLevel()
+    introT = 0
+    for (const col of tray) for (const b of col) b.pop = 1
+`,
+  },
 }
