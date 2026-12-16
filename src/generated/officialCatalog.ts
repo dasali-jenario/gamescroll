@@ -341,7 +341,7 @@ export const officialCatalog: OfficialCatalogEntry[] = [
   {
     id: "foodhunt",
     title: "Food Hunt",
-    tip: "Drag Munch to snacks, dodge the bees",
-    accent: "#ff8c42",
+    tip: "Tap a colony to send its ants after their color",
+    accent: "#ff6b3d",
   },
 ]
