@@ -2091,4 +2091,575 @@ export const wave3Games = {
     reset()
 `,
   },
+  foodhunt: {
+    title: 'Food Hunt',
+    tip: 'Drag Munch to snacks, dodge the bees',
+    bg: '#5aa842',
+    accent: '#ff8c42',
+    body: `
+    // Food Hunt: guide Munch the hamster around a picnic meadow, gobble snacks
+    // before they spoil, keep the tummy meter up, and dodge the buzzing bees.
+    const TOP = 78, BOT = 100
+    const FOOD_KINDS = ['apple', 'cherry', 'carrot', 'donut', 'cheese', 'berry']
+    let hero, foods, bees, parts, pops, hunger, elapsed, combo, comboT, beeT, nextBee
+    let drag = null, bg = null, hurtT = 0, lowPulse = 0, shadows = []
+    function arena() { return { x0: 22, y0: TOP + 18, x1: W - 22, y1: H - BOT } }
+    function rand(a, b) { return a + Math.random() * (b - a) }
+    function clamp(v, a, b) { return v < a ? a : v > b ? b : v }
+    function diePos() { return [hero.x, hero.y] }
+    function scorePos() { return [hero.x, hero.y - hero.r] }
+
+    function buildBg() {
+      bg = document.createElement('canvas')
+      bg.width = Math.max(1, W * dpr); bg.height = Math.max(1, H * dpr)
+      const b = bg.getContext('2d')
+      b.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const g = b.createLinearGradient(0, 0, 0, H)
+      g.addColorStop(0, '#9ad66f'); g.addColorStop(0.5, '#7cc457'); g.addColorStop(1, '#5aa842')
+      b.fillStyle = g; b.fillRect(0, 0, W, H)
+      // mowed stripes
+      b.fillStyle = 'rgba(255,255,255,0.05)'
+      for (let x = -H; x < W; x += 64) {
+        b.beginPath(); b.moveTo(x, 0); b.lineTo(x + 32, 0); b.lineTo(x + 32 + H * 0.5, H); b.lineTo(x + H * 0.5, H); b.fill()
+      }
+      // seeded scatter so the meadow looks the same every round
+      let s = 7
+      const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647 }
+      // grass tufts
+      b.lineCap = 'round'
+      for (let i = 0; i < (W * H) / 1600; i++) {
+        const x = r() * W, y = r() * H, h = 5 + r() * 8, lean = (r() - 0.5) * 4
+        b.strokeStyle = r() < 0.55 ? 'rgba(52,120,40,0.32)' : 'rgba(205,245,165,0.35)'
+        b.lineWidth = 1.2 + r() * 0.8
+        b.beginPath()
+        for (let k = -1; k <= 1; k++) {
+          b.moveTo(x + k * 2, y)
+          b.quadraticCurveTo(x + k * 2 + lean, y - h * 0.6, x + k * 3.5 + lean * 1.6, y - h * (k === 0 ? 1 : 0.75))
+        }
+        b.stroke()
+      }
+      // pebbles
+      for (let i = 0; i < 9; i++) {
+        const x = r() * W, y = TOP + r() * (H - TOP), rr = 3 + r() * 5
+        b.fillStyle = 'rgba(0,0,0,0.12)'; b.beginPath(); b.ellipse(x + 1.5, y + 2, rr, rr * 0.7, 0, 0, Math.PI * 2); b.fill()
+        b.fillStyle = '#d9d3c7'; b.beginPath(); b.ellipse(x, y, rr, rr * 0.7, 0, 0, Math.PI * 2); b.fill()
+        b.fillStyle = 'rgba(255,255,255,0.5)'; b.beginPath(); b.ellipse(x - rr * 0.3, y - rr * 0.25, rr * 0.35, rr * 0.2, 0, 0, Math.PI * 2); b.fill()
+      }
+      // flowers
+      const petals = ['#ffffff', '#ffd6e8', '#fff1a8', '#c9b6ff']
+      for (let i = 0; i < Math.round((W * H) / 14000); i++) {
+        const x = r() * W, y = r() * H, pr = 3 + r() * 2.5, col = petals[(r() * petals.length) | 0]
+        b.fillStyle = col
+        for (let k = 0; k < 5; k++) {
+          const a = k / 5 * Math.PI * 2
+          b.beginPath(); b.arc(x + Math.cos(a) * pr, y + Math.sin(a) * pr, pr * 0.75, 0, Math.PI * 2); b.fill()
+        }
+        b.fillStyle = '#ffb703'; b.beginPath(); b.arc(x, y, pr * 0.6, 0, Math.PI * 2); b.fill()
+      }
+      // picnic blanket peeking from a corner
+      b.save()
+      b.translate(W * 0.92, H * 0.83); b.rotate(-0.35)
+      const cs = 26
+      b.fillStyle = 'rgba(0,0,0,0.15)'; b.fillRect(-4 * cs + 5, -3 * cs + 7, cs * 8, cs * 6)
+      b.fillStyle = '#fff6ee'; b.fillRect(-4 * cs, -3 * cs, cs * 8, cs * 6)
+      b.fillStyle = 'rgba(226,61,61,0.55)'
+      for (let i = -4; i < 4; i += 2) b.fillRect(i * cs, -3 * cs, cs, cs * 6)
+      for (let j = -3; j < 3; j += 2) b.fillRect(-4 * cs, j * cs, cs * 8, cs)
+      b.strokeStyle = 'rgba(255,255,255,0.35)'; b.lineWidth = 1
+      for (let i = -4; i <= 4; i++) { b.beginPath(); b.moveTo(i * cs + cs * 0.5, -3 * cs); b.lineTo(i * cs + cs * 0.5, 3 * cs); b.stroke() }
+      b.restore()
+      // soft vignette
+      const v = b.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75)
+      v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(20,50,10,0.35)')
+      b.fillStyle = v; b.fillRect(0, 0, W, H)
+    }
+
+    function spawnFood(golden) {
+      const a = arena()
+      let x = 0, y = 0
+      for (let tries = 0; tries < 20; tries++) {
+        x = rand(a.x0 + 20, a.x1 - 20); y = rand(a.y0 + 20, a.y1 - 20)
+        if (Math.hypot(x - hero.x, y - hero.y) > 110 && !foods.some(f => Math.hypot(f.x - x, f.y - y) < 70)) break
+      }
+      const life = Math.max(4.2, 7.5 - elapsed * 0.04)
+      foods.push({
+        x, y, kind: golden ? 'star' : FOOD_KINDS[(Math.random() * FOOD_KINDS.length) | 0],
+        golden: !!golden, age: 0, life: golden ? 3.6 : life, ph: Math.random() * 6,
+      })
+    }
+
+    function spawnBee() {
+      const a = arena()
+      const side = (Math.random() * 4) | 0
+      let x = side === 0 ? a.x0 - 30 : side === 1 ? a.x1 + 30 : rand(a.x0, a.x1)
+      let y = side === 2 ? a.y0 - 30 : side === 3 ? a.y1 + 30 : rand(a.y0, a.y1)
+      if (Math.hypot(x - hero.x, y - hero.y) < 180) { x = W - x; y = clamp(H - y, a.y0, a.y1) }
+      const ang = Math.atan2(hero.y - y, hero.x - x) + rand(-0.9, 0.9)
+      const sp = 70 + Math.min(70, elapsed * 1.4)
+      bees.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, sp, ph: Math.random() * 6, warn: 0.9 })
+    }
+
+    function reset() {
+      const a = arena()
+      hero = { x: W / 2, y: (a.y0 + a.y1) / 2 + 40, tx: W / 2, ty: (a.y0 + a.y1) / 2 + 40, r: 24, vx: 0, vy: 0, face: 1, chew: 0, hop: 0, tilt: 0 }
+      foods = []; bees = []; parts = []; pops = []
+      hunger = 1; elapsed = 0; combo = 0; comboT = 0; beeT = 0; nextBee = 5; hurtT = 0
+      drag = null
+      for (let i = 0; i < 3; i++) spawnFood(false)
+      setScore(0)
+    }
+    function layout() {
+      buildBg()
+      shadows = []
+      for (let i = 0; i < 3; i++) shadows.push({ x: rand(0, W), y: rand(0, H), r: rand(90, 160), sp: rand(8, 16) })
+      reset()
+    }
+    function onResize() { buildBg(); if (!GS.started || GS.paused) reset() }
+    function onHostStart() { reset() }
+    function die() { reset() }
+
+    function burst(x, y, cols, n, spd) {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, s = rand(spd * 0.4, spd)
+        parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: rand(0.4, 0.8), t: 0, c: cols[i % cols.length], r: rand(2, 4.5) })
+      }
+    }
+
+    function eat(f, i) {
+      foods.splice(i, 1)
+      combo = comboT > 0 ? combo + 1 : 1
+      comboT = 1.8
+      const mult = Math.min(5, 1 + Math.floor((combo - 1) / 3))
+      const pts = (f.golden ? 5 : 1) * mult
+      hunger = Math.min(1, hunger + (f.golden ? 0.45 : 0.24))
+      hero.chew = 0.45
+      bump(pts)
+      const cols = f.golden ? ['#ffe066', '#fff3b0', '#ffb703'] : FOOD_COL[f.kind]
+      burst(f.x, f.y, cols, f.golden ? 22 : 12, f.golden ? 260 : 170)
+      pops.push({ x: f.x, y: f.y - 18, t: 0, text: '+' + pts, sub: mult > 1 ? 'x' + mult + ' combo' : '', gold: f.golden || mult > 1 })
+      if (window.Juice && f.golden) Juice.shake(0.35)
+      if (foods.filter(q => !q.golden).length < 3) spawnFood(false)
+      if (!f.golden && Math.random() < 0.12 && !foods.some(q => q.golden)) spawnFood(true)
+    }
+
+    function tick(dt) {
+      elapsed += dt
+      const a = arena()
+      // follow the finger (relative drag) with a speed cap so it feels like a critter
+      const dx = hero.tx - hero.x, dy = hero.ty - hero.y, d = Math.hypot(dx, dy)
+      const maxSp = 520
+      const step = Math.min(d, Math.max(maxSp * dt, d * Math.min(1, dt * 12)))
+      const mv = d > 0.01 ? Math.min(step, maxSp * dt) : 0
+      const nvx = d > 0.01 ? dx / d * mv / dt : 0, nvy = d > 0.01 ? dy / d * mv / dt : 0
+      hero.vx += (nvx - hero.vx) * Math.min(1, dt * 14); hero.vy += (nvy - hero.vy) * Math.min(1, dt * 14)
+      hero.x = clamp(hero.x + hero.vx * dt, a.x0 + hero.r, a.x1 - hero.r)
+      hero.y = clamp(hero.y + hero.vy * dt, a.y0 + hero.r, a.y1 - hero.r)
+      const sp = Math.hypot(hero.vx, hero.vy)
+      if (Math.abs(hero.vx) > 20) hero.face = hero.vx > 0 ? 1 : -1
+      hero.hop += dt * (sp > 30 ? 16 : 0)
+      hero.tilt += (clamp(hero.vx / 900, -0.25, 0.25) - hero.tilt) * Math.min(1, dt * 10)
+      if (hero.chew > 0) hero.chew -= dt
+      if (hurtT > 0) hurtT -= dt
+
+      // tummy drains faster as the round goes on
+      hunger -= dt * Math.min(0.15, 0.065 + elapsed * 0.0012)
+      if (hunger <= 0) { hunger = 0; die(); return }
+
+      if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0 }
+
+      for (let i = foods.length - 1; i >= 0; i--) {
+        const f = foods[i]
+        f.age += dt
+        if (Math.hypot(f.x - hero.x, f.y - hero.y) < hero.r + 16) { eat(f, i); continue }
+        if (f.age > f.life) {
+          foods.splice(i, 1)
+          burst(f.x, f.y, ['#8d7b68', '#a4907c', '#6b5b4b'], 8, 90)
+          pops.push({ x: f.x, y: f.y - 14, t: 0, text: 'spoiled', sub: '', gold: false, bad: true })
+          if (!f.golden) spawnFood(false)
+        }
+      }
+      while (foods.filter(q => !q.golden).length < 3) spawnFood(false)
+
+      beeT += dt
+      const maxBees = Math.min(6, 1 + Math.floor(elapsed / 14))
+      if (beeT > nextBee && bees.length < maxBees) { beeT = 0; nextBee = rand(5, 8); spawnBee() }
+      for (const b of bees) {
+        b.ph += dt * 30
+        if (b.warn > 0) { b.warn -= dt; continue }
+        // gentle homing + wobble so bees feel alive but stay dodgeable
+        const ang = Math.atan2(b.vy, b.vx)
+        const want = Math.atan2(hero.y - b.y, hero.x - b.x)
+        let diff = want - ang
+        while (diff > Math.PI) diff -= Math.PI * 2
+        while (diff < -Math.PI) diff += Math.PI * 2
+        const na = ang + clamp(diff, -1, 1) * dt * 0.7 + Math.sin(b.ph * 0.05) * dt * 1.2
+        b.vx = Math.cos(na) * b.sp; b.vy = Math.sin(na) * b.sp
+        b.x += b.vx * dt; b.y += b.vy * dt
+        if (b.x < a.x0 - 40 && b.vx < 0) b.vx = Math.abs(b.vx)
+        if (b.x > a.x1 + 40 && b.vx > 0) b.vx = -Math.abs(b.vx)
+        if (b.y < a.y0 - 40 && b.vy < 0) b.vy = Math.abs(b.vy)
+        if (b.y > a.y1 + 40 && b.vy > 0) b.vy = -Math.abs(b.vy)
+        if (Math.hypot(b.x - hero.x, b.y - hero.y) < hero.r * 0.8 + 11) { die(); return }
+      }
+    }
+
+    // ---------- drawing ----------
+    const FOOD_COL = {
+      apple: ['#ff595e', '#ff8a8d', '#8ac926'], cherry: ['#d00000', '#ff4d6d', '#55a630'],
+      carrot: ['#fb8500', '#ffb703', '#52b788'], donut: ['#ff8fab', '#ffd6a5', '#9bf6ff'],
+      cheese: ['#ffd23f', '#ffe98f', '#f4a259'], berry: ['#ef233c', '#ff8fa3', '#2b9348'], star: ['#ffe066'],
+    }
+    function shadow(x, y, rx) {
+      ctx.fillStyle = 'rgba(20,60,10,0.25)'
+      ctx.beginPath(); ctx.ellipse(x, y, rx, rx * 0.32, 0, 0, Math.PI * 2); ctx.fill()
+    }
+    function shine(x, y, rx, ry, a) {
+      ctx.fillStyle = 'rgba(255,255,255,' + (a || 0.55) + ')'
+      ctx.beginPath(); ctx.ellipse(x, y, rx, ry, -0.5, 0, Math.PI * 2); ctx.fill()
+    }
+    function drawFoodShape(kind, r) {
+      if (kind === 'apple') {
+        const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r * 1.1)
+        g.addColorStop(0, '#ff8a8d'); g.addColorStop(0.6, '#ff3b47'); g.addColorStop(1, '#b5172b')
+        ctx.fillStyle = g
+        ctx.beginPath()
+        ctx.moveTo(0, -r * 0.62)
+        ctx.bezierCurveTo(r * 0.6, -r * 1.05, r * 1.25, -r * 0.35, r * 0.85, r * 0.45)
+        ctx.bezierCurveTo(r * 0.6, r * 1.0, r * 0.2, r * 0.95, 0, r * 0.82)
+        ctx.bezierCurveTo(-r * 0.2, r * 0.95, -r * 0.6, r * 1.0, -r * 0.85, r * 0.45)
+        ctx.bezierCurveTo(-r * 1.25, -r * 0.35, -r * 0.6, -r * 1.05, 0, -r * 0.62)
+        ctx.fill()
+        ctx.strokeStyle = '#6b4226'; ctx.lineWidth = r * 0.14; ctx.lineCap = 'round'
+        ctx.beginPath(); ctx.moveTo(0, -r * 0.55); ctx.quadraticCurveTo(r * 0.05, -r * 0.9, r * 0.18, -r * 1.05); ctx.stroke()
+        ctx.fillStyle = '#6fbf3b'
+        ctx.beginPath(); ctx.ellipse(r * 0.42, -r * 0.88, r * 0.32, r * 0.15, -0.5, 0, Math.PI * 2); ctx.fill()
+        shine(-r * 0.4, -r * 0.2, r * 0.18, r * 0.3)
+      } else if (kind === 'cherry') {
+        ctx.strokeStyle = '#3f7d20'; ctx.lineWidth = r * 0.11; ctx.lineCap = 'round'
+        ctx.beginPath(); ctx.moveTo(-r * 0.45, r * 0.2); ctx.quadraticCurveTo(-r * 0.2, -r * 0.6, r * 0.15, -r * 0.95)
+        ctx.moveTo(r * 0.5, r * 0.3); ctx.quadraticCurveTo(r * 0.35, -r * 0.4, r * 0.15, -r * 0.95); ctx.stroke()
+        ctx.fillStyle = '#6fbf3b'
+        ctx.beginPath(); ctx.ellipse(r * 0.38, -r * 0.92, r * 0.3, r * 0.13, 0.3, 0, Math.PI * 2); ctx.fill()
+        for (const [cx, cy] of [[-r * 0.45, r * 0.42], [r * 0.5, r * 0.5]]) {
+          const g = ctx.createRadialGradient(cx - r * 0.15, cy - r * 0.15, r * 0.05, cx, cy, r * 0.48)
+          g.addColorStop(0, '#ff6b81'); g.addColorStop(0.6, '#d00000'); g.addColorStop(1, '#7a0010')
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r * 0.45, 0, Math.PI * 2); ctx.fill()
+          shine(cx - r * 0.15, cy - r * 0.15, r * 0.1, r * 0.16)
+        }
+      } else if (kind === 'carrot') {
+        ctx.save(); ctx.rotate(-0.6)
+        ctx.fillStyle = '#52b788'
+        for (let k = -1; k <= 1; k++) {
+          ctx.beginPath(); ctx.ellipse(k * r * 0.18, -r * 0.95, r * 0.12, r * 0.38, k * 0.4, 0, Math.PI * 2); ctx.fill()
+        }
+        const g = ctx.createLinearGradient(-r * 0.4, 0, r * 0.4, 0)
+        g.addColorStop(0, '#ffb703'); g.addColorStop(0.5, '#fb8500'); g.addColorStop(1, '#d35400')
+        ctx.fillStyle = g
+        ctx.beginPath(); ctx.moveTo(-r * 0.42, -r * 0.62); ctx.quadraticCurveTo(0, -r * 0.8, r * 0.42, -r * 0.62)
+        ctx.quadraticCurveTo(r * 0.2, r * 0.6, 0, r * 1.05); ctx.quadraticCurveTo(-r * 0.2, r * 0.6, -r * 0.42, -r * 0.62); ctx.fill()
+        ctx.strokeStyle = 'rgba(140,60,0,0.45)'; ctx.lineWidth = r * 0.06
+        for (let k = 0; k < 3; k++) { const yy = -r * 0.3 + k * r * 0.35; ctx.beginPath(); ctx.moveTo(-r * 0.22 + k * 0.05 * r, yy); ctx.lineTo(r * 0.05, yy + r * 0.04); ctx.stroke() }
+        shine(-r * 0.18, -r * 0.3, r * 0.07, r * 0.25, 0.4)
+        ctx.restore()
+      } else if (kind === 'donut') {
+        const ring = (ro, wav) => {
+          ctx.beginPath()
+          for (let k = 0; k <= 24; k++) {
+            const a = k / 24 * Math.PI * 2, rr = ro * (1 + (wav ? Math.sin(k * 2.3) * 0.06 : 0))
+            k === 0 ? ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr)
+          }
+          ctx.closePath()
+          ctx.moveTo(r * 0.28, 0); ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2, true)
+        }
+        ctx.fillStyle = '#e0a15e'; ring(r * 0.95, false); ctx.fill('evenodd')
+        ctx.fillStyle = '#ff8fab'; ring(r * 0.82, true); ctx.fill('evenodd')
+        const sc = ['#ffffff', '#9bf6ff', '#fdffb6', '#caffbf', '#7b2cbf']
+        ctx.lineWidth = r * 0.09; ctx.lineCap = 'round'
+        for (let k = 0; k < 12; k++) {
+          const a = k * 2.4, rr = r * (0.48 + (k % 3) * 0.1)
+          const x = Math.cos(a) * rr, y = Math.sin(a) * rr
+          ctx.strokeStyle = sc[k % sc.length]
+          ctx.beginPath(); ctx.moveTo(x - Math.cos(a * 3) * r * 0.08, y - Math.sin(a * 3) * r * 0.08); ctx.lineTo(x + Math.cos(a * 3) * r * 0.08, y + Math.sin(a * 3) * r * 0.08); ctx.stroke()
+        }
+        ctx.strokeStyle = 'rgba(120,60,20,0.35)'; ctx.lineWidth = r * 0.07
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2); ctx.stroke()
+        shine(-r * 0.45, -r * 0.45, r * 0.16, r * 0.09, 0.45)
+      } else if (kind === 'cheese') {
+        const fg = ctx.createLinearGradient(0, 0, 0, r * 0.7)
+        fg.addColorStop(0, '#ffcf33'); fg.addColorStop(1, '#f0a500')
+        ctx.fillStyle = fg
+        ctx.beginPath(); ctx.moveTo(-r * 0.95, r * 0.05); ctx.lineTo(r * 0.95, -r * 0.15); ctx.lineTo(r * 0.95, r * 0.6); ctx.lineTo(-r * 0.95, r * 0.62); ctx.closePath(); ctx.fill()
+        const tg = ctx.createLinearGradient(0, -r * 0.6, 0, r * 0.05)
+        tg.addColorStop(0, '#fff3b0'); tg.addColorStop(1, '#ffe066')
+        ctx.fillStyle = tg
+        ctx.beginPath(); ctx.moveTo(-r * 0.95, r * 0.05); ctx.lineTo(r * 0.5, -r * 0.65); ctx.lineTo(r * 0.95, -r * 0.15); ctx.closePath(); ctx.fill()
+        ctx.fillStyle = '#d98e04'
+        for (const [hx, hy, hr] of [[r * 0.4, r * 0.3, 0.15], [-r * 0.45, r * 0.38, 0.1], [r * 0.75, r * 0.18, 0.08], [-r * 0.05, r * 0.45, 0.07]]) {
+          ctx.beginPath(); ctx.ellipse(hx, hy, r * hr, r * hr * 0.85, 0, 0, Math.PI * 2); ctx.fill()
+        }
+        ctx.fillStyle = '#f5c518'
+        ctx.beginPath(); ctx.ellipse(r * 0.2, -r * 0.25, r * 0.12, r * 0.06, -0.4, 0, Math.PI * 2); ctx.fill()
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1.2
+        ctx.beginPath(); ctx.moveTo(-r * 0.85, r * 0.05); ctx.lineTo(r * 0.9, -r * 0.14); ctx.stroke()
+      } else if (kind === 'berry') {
+        ctx.fillStyle = '#2b9348'
+        for (let k = 0; k < 5; k++) {
+          const a = -Math.PI / 2 + (k - 2) * 0.55
+          ctx.beginPath(); ctx.ellipse(Math.cos(a) * r * 0.3, -r * 0.6 + Math.sin(a) * r * 0.1, r * 0.28, r * 0.1, a, 0, Math.PI * 2); ctx.fill()
+        }
+        const g = ctx.createRadialGradient(-r * 0.25, -r * 0.2, r * 0.05, 0, 0, r)
+        g.addColorStop(0, '#ff8fa3'); g.addColorStop(0.55, '#ef233c'); g.addColorStop(1, '#9d0208')
+        ctx.fillStyle = g
+        ctx.beginPath(); ctx.moveTo(0, r * 0.95)
+        ctx.bezierCurveTo(-r * 0.9, r * 0.3, -r * 0.85, -r * 0.6, 0, -r * 0.55)
+        ctx.bezierCurveTo(r * 0.85, -r * 0.6, r * 0.9, r * 0.3, 0, r * 0.95); ctx.fill()
+        ctx.fillStyle = '#ffe8a3'
+        for (let k = 0; k < 9; k++) {
+          const sx = ((k % 3) - 1) * r * 0.32 + (Math.floor(k / 3) % 2) * r * 0.12, sy = -r * 0.2 + Math.floor(k / 3) * r * 0.3
+          ctx.beginPath(); ctx.ellipse(sx, sy, r * 0.04, r * 0.07, 0, 0, Math.PI * 2); ctx.fill()
+        }
+        shine(-r * 0.35, -r * 0.2, r * 0.1, r * 0.2, 0.45)
+      } else {
+        // golden star snack
+        ctx.fillStyle = 'rgba(255,230,120,0.35)'
+        ctx.beginPath(); ctx.arc(0, 0, r * 1.5, 0, Math.PI * 2); ctx.fill()
+        const g = ctx.createRadialGradient(-r * 0.2, -r * 0.3, r * 0.1, 0, 0, r)
+        g.addColorStop(0, '#fffbe0'); g.addColorStop(0.5, '#ffd60a'); g.addColorStop(1, '#e09f00')
+        ctx.fillStyle = g
+        ctx.beginPath()
+        for (let k = 0; k < 10; k++) {
+          const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * 0.45 : r * 1.05
+          k === 0 ? ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr)
+        }
+        ctx.closePath(); ctx.fill()
+        ctx.strokeStyle = '#c77d00'; ctx.lineWidth = 1.5; ctx.stroke()
+        ctx.fillStyle = '#5a3a00'
+        ctx.beginPath(); ctx.arc(-r * 0.18, -r * 0.05, r * 0.07, 0, Math.PI * 2); ctx.arc(r * 0.18, -r * 0.05, r * 0.07, 0, Math.PI * 2); ctx.fill()
+        ctx.strokeStyle = '#5a3a00'; ctx.lineWidth = 1.4
+        ctx.beginPath(); ctx.arc(0, r * 0.08, r * 0.14, 0.2, Math.PI - 0.2); ctx.stroke()
+      }
+    }
+    function drawFood(f, now) {
+      const spawn = Math.min(1, f.age / 0.35)
+      const pop = spawn < 1 ? 1 - Math.pow(1 - spawn, 3) * Math.cos(spawn * 7) : 1
+      const left = 1 - f.age / f.life
+      const r = 15
+      const bob = Math.sin(now / 260 + f.ph) * 2.5
+      shadow(f.x, f.y + r + 3, r * 0.85 * pop)
+      // freshness ring
+      ctx.lineWidth = 3.5; ctx.lineCap = 'round'
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)'
+      ctx.beginPath(); ctx.arc(f.x, f.y + bob, r + 9, 0, Math.PI * 2); ctx.stroke()
+      const blink = left < 0.3 && Math.sin(now / 70) > 0
+      ctx.strokeStyle = f.golden ? '#ffe066' : left > 0.5 ? '#ffffff' : left > 0.3 ? '#ffd166' : blink ? '#ff595e' : '#ffd166'
+      ctx.beginPath(); ctx.arc(f.x, f.y + bob, r + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke()
+      ctx.save()
+      ctx.translate(f.x, f.y + bob)
+      const wob = left < 0.3 ? Math.sin(now / 45) * 0.12 : Math.sin(now / 400 + f.ph) * 0.06
+      ctx.rotate(wob + (f.golden ? now / 900 : 0))
+      ctx.scale(pop, pop)
+      drawFoodShape(f.kind, r)
+      ctx.restore()
+    }
+
+    function drawBee(b, now) {
+      ctx.save()
+      ctx.translate(b.x, b.y)
+      if (b.warn > 0) ctx.globalAlpha = 0.35 + 0.35 * Math.abs(Math.sin(now / 80))
+      shadow(0, 20, 10)
+      const flip = b.vx < 0 ? -1 : 1
+      ctx.scale(flip, 1)
+      ctx.rotate(clamp(b.vy / b.sp, -1, 1) * 0.35 * flip)
+      const fl = Math.sin(b.ph) * 0.5
+      ctx.fillStyle = 'rgba(230,248,255,0.8)'
+      ctx.strokeStyle = 'rgba(120,160,190,0.7)'; ctx.lineWidth = 1
+      ctx.beginPath(); ctx.ellipse(-3, -10, 6, 10, -0.5 + fl, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+      ctx.beginPath(); ctx.ellipse(4, -10, 5, 9, 0.4 - fl, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+      const g = ctx.createRadialGradient(-2, -3, 1, 0, 0, 13)
+      g.addColorStop(0, '#ffe566'); g.addColorStop(1, '#f4a300')
+      ctx.fillStyle = g
+      ctx.beginPath(); ctx.ellipse(0, 0, 13, 9.5, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.save(); ctx.clip()
+      ctx.fillStyle = '#2b2118'
+      ctx.fillRect(-6, -10, 4, 20); ctx.fillRect(1, -10, 4, 20); ctx.fillRect(-14, -10, 3.5, 20)
+      ctx.restore()
+      ctx.fillStyle = '#2b2118'
+      ctx.beginPath(); ctx.moveTo(-13, -1.5); ctx.lineTo(-19, 0); ctx.lineTo(-13, 1.5); ctx.fill()
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(8, -2.5, 3.2, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#1b1b1b'; ctx.beginPath(); ctx.arc(9, -2.5, 1.7, 0, Math.PI * 2); ctx.fill()
+      ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 1.6
+      ctx.beginPath(); ctx.moveTo(6, -3); ctx.lineTo(10.5, -6.5); ctx.stroke()
+      ctx.strokeStyle = '#2b2118'; ctx.lineWidth = 1.2
+      ctx.beginPath(); ctx.moveTo(10, -6); ctx.quadraticCurveTo(13, -12, 15, -11); ctx.stroke()
+      ctx.restore()
+    }
+
+    function drawHero(now) {
+      const h = hero, r = h.r
+      const moving = Math.hypot(h.vx, h.vy) > 30
+      const hop = moving ? Math.abs(Math.sin(h.hop)) * 5 : PF.bob(1.2, 3)
+      const chew = h.chew > 0 ? Math.abs(Math.sin(h.chew * 28)) : 0
+      shadow(h.x, h.y + r * 0.9, r * (0.85 - hop * 0.02))
+      // look at the nearest snack
+      let near = null, nd = 1e9
+      for (const f of foods) { const d = Math.hypot(f.x - h.x, f.y - h.y); if (d < nd) { nd = d; near = f } }
+      const lx = near ? clamp((near.x - h.x) / 120, -1, 1) : h.face * 0.4
+      const ly = near ? clamp((near.y - h.y) / 120, -1, 1) : 0.2
+      const hungry = nd < 70
+      ctx.save()
+      ctx.translate(h.x, h.y - hop)
+      ctx.rotate(h.tilt)
+      const sq = moving ? 1 + Math.sin(h.hop * 2) * 0.04 : 1 + chew * 0.05
+      ctx.scale(sq, 2 - sq)
+      if (hurtT > 0 && Math.sin(now / 50) > 0) ctx.globalAlpha = 0.5
+      // feet
+      ctx.fillStyle = '#f7b7a3'
+      const fs = moving ? Math.sin(h.hop) * 4 : 0
+      ctx.beginPath(); ctx.ellipse(-r * 0.45, r * 0.82 + fs * 0.3, r * 0.22, r * 0.14, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.ellipse(r * 0.45, r * 0.82 - fs * 0.3, r * 0.22, r * 0.14, 0, 0, Math.PI * 2); ctx.fill()
+      // ears
+      for (const s of [-1, 1]) {
+        ctx.fillStyle = '#d9773a'; ctx.beginPath(); ctx.arc(s * r * 0.62, -r * 0.72, r * 0.3, 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = '#ffb4a2'; ctx.beginPath(); ctx.arc(s * r * 0.62, -r * 0.72, r * 0.17, 0, Math.PI * 2); ctx.fill()
+      }
+      // body
+      const g = ctx.createRadialGradient(-r * 0.3, -r * 0.4, r * 0.15, 0, 0, r * 1.15)
+      g.addColorStop(0, '#ffc98b'); g.addColorStop(0.6, '#f4a259'); g.addColorStop(1, '#c8692c')
+      ctx.fillStyle = g
+      ctx.beginPath(); ctx.ellipse(0, 0, r * 1.02, r * 0.95, 0, 0, Math.PI * 2); ctx.fill()
+      // cream face/belly
+      ctx.fillStyle = '#fff1dc'
+      ctx.beginPath(); ctx.ellipse(0, r * 0.28, r * 0.68, r * 0.6, 0, 0, Math.PI * 2); ctx.fill()
+      // cheeks puff while chewing
+      const ch = r * (0.24 + chew * 0.1 + (h.chew > 0 ? 0.06 : 0))
+      ctx.fillStyle = '#ffe4c9'
+      ctx.beginPath(); ctx.arc(-r * 0.5, r * 0.22, ch, 0, Math.PI * 2); ctx.arc(r * 0.5, r * 0.22, ch, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = 'rgba(255,120,140,0.45)'
+      ctx.beginPath(); ctx.ellipse(-r * 0.55, r * 0.12, r * 0.14, r * 0.09, 0, 0, Math.PI * 2); ctx.ellipse(r * 0.55, r * 0.12, r * 0.14, r * 0.09, 0, 0, Math.PI * 2); ctx.fill()
+      // eyes
+      const ex = lx * r * 0.07, ey = ly * r * 0.06
+      for (const s of [-1, 1]) {
+        if (h.chew > 0) {
+          ctx.strokeStyle = '#2b1d14'; ctx.lineWidth = r * 0.09; ctx.lineCap = 'round'
+          ctx.beginPath(); ctx.arc(s * r * 0.3, -r * 0.18, r * 0.11, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke()
+        } else {
+          ctx.fillStyle = '#2b1d14'; ctx.beginPath(); ctx.arc(s * r * 0.3 + ex, -r * 0.2 + ey, r * 0.13, 0, Math.PI * 2); ctx.fill()
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(s * r * 0.3 + ex - r * 0.04, -r * 0.25 + ey, r * 0.05, 0, Math.PI * 2); ctx.fill()
+        }
+      }
+      // nose + mouth
+      ctx.fillStyle = '#e56b6f'
+      ctx.beginPath(); ctx.ellipse(0, r * 0.02, r * 0.09, r * 0.065, 0, 0, Math.PI * 2); ctx.fill()
+      if (hungry && h.chew <= 0) {
+        ctx.fillStyle = '#7a2e2e'
+        ctx.beginPath(); ctx.ellipse(0, r * 0.22, r * 0.13, r * 0.14, 0, 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = '#fff'; ctx.fillRect(-r * 0.08, r * 0.09, r * 0.16, r * 0.08)
+      } else {
+        ctx.strokeStyle = '#7a2e2e'; ctx.lineWidth = r * 0.06; ctx.lineCap = 'round'
+        ctx.beginPath(); ctx.moveTo(0, r * 0.08); ctx.lineTo(0, r * 0.14)
+        ctx.arc(-r * 0.08, r * 0.14, r * 0.08, 0, Math.PI * 0.9); ctx.moveTo(r * 0.16, r * 0.14); ctx.arc(r * 0.08, r * 0.14, r * 0.08, 0, Math.PI * 0.9, false); ctx.stroke()
+        ctx.fillStyle = '#fff'; ctx.fillRect(-r * 0.07, r * 0.15 + chew * r * 0.04, r * 0.14, r * 0.07)
+      }
+      // little paws in front
+      ctx.fillStyle = '#ffd1b8'
+      ctx.beginPath(); ctx.ellipse(-r * 0.25, r * 0.58, r * 0.13, r * 0.1, 0, 0, Math.PI * 2); ctx.ellipse(r * 0.25, r * 0.58, r * 0.13, r * 0.1, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.restore()
+    }
+
+    function drawTummy(now) {
+      const w = Math.min(220, W * 0.56), hgt = 16, x = (W - w) / 2 + 12, y = TOP - 14
+      const low = hunger < 0.28
+      const pulse = low ? 1 + Math.sin(now / 90) * 0.06 : 1
+      ctx.save()
+      ctx.translate(W / 2, y + hgt / 2); ctx.scale(pulse, pulse); ctx.translate(-W / 2, -(y + hgt / 2))
+      ctx.fillStyle = 'rgba(30,60,20,0.35)'
+      PF.rr(ctx, x - 3, y - 3, w + 6, hgt + 6, 11); ctx.fill()
+      ctx.fillStyle = 'rgba(255,255,255,0.85)'
+      PF.rr(ctx, x, y, w, hgt, 8); ctx.fill()
+      const c = hunger > 0.55 ? ['#95d5b2', '#2d9d5a'] : hunger > 0.28 ? ['#ffe08a', '#f4a100'] : ['#ff8a8d', '#e5383b']
+      const gr = ctx.createLinearGradient(0, y, 0, y + hgt)
+      gr.addColorStop(0, c[0]); gr.addColorStop(1, c[1])
+      ctx.fillStyle = gr
+      PF.rr(ctx, x + 2, y + 2, Math.max(8, (w - 4) * hunger), hgt - 4, 6); ctx.fill()
+      ctx.fillStyle = 'rgba(255,255,255,0.4)'
+      PF.rr(ctx, x + 5, y + 3, Math.max(4, (w - 10) * hunger), 3, 2); ctx.fill()
+      // apple icon
+      ctx.save(); ctx.translate(x - 16, y + hgt / 2); drawFoodShape('apple', 11); ctx.restore()
+      ctx.restore()
+      if (combo > 1 && comboT > 0) {
+        ctx.font = '800 15px "Segoe UI", sans-serif'; ctx.textAlign = 'center'
+        ctx.fillStyle = '#fff3b0'; ctx.strokeStyle = 'rgba(80,40,0,0.5)'; ctx.lineWidth = 3
+        const t = 'combo x' + Math.min(5, 1 + Math.floor((combo - 1) / 3))
+        ctx.strokeText(t, W / 2, y + hgt + 22); ctx.fillText(t, W / 2, y + hgt + 22)
+      }
+    }
+
+    function draw(now) {
+      if (!bg) buildBg()
+      ctx.drawImage(bg, 0, 0, W, H)
+      // drifting cloud shadows
+      for (const s of shadows) {
+        const x = ((s.x + PF.t * s.sp) % (W + s.r * 4)) - s.r * 2
+        ctx.fillStyle = 'rgba(20,60,20,0.08)'
+        ctx.beginPath(); ctx.ellipse(x, s.y, s.r * 1.4, s.r * 0.8, 0.2, 0, Math.PI * 2); ctx.fill()
+      }
+      if (!hero) return
+      for (const f of foods) drawFood(f, now)
+      drawHero(now)
+      for (const b of bees) drawBee(b, now)
+      // crumbs and sparkles
+      const dt = 1 / 60
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]
+        if (!GS.paused) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 420 * dt; p.vx *= 0.97 }
+        if (p.t > p.life) { parts.splice(i, 1); continue }
+        ctx.globalAlpha = 1 - p.t / p.life
+        ctx.fillStyle = p.c
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 - p.t / p.life * 0.5), 0, Math.PI * 2); ctx.fill()
+      }
+      ctx.globalAlpha = 1
+      ctx.textAlign = 'center'
+      for (let i = pops.length - 1; i >= 0; i--) {
+        const p = pops[i]
+        if (!GS.paused) p.t += dt
+        if (p.t > 0.9) { pops.splice(i, 1); continue }
+        const k = p.t / 0.9, sc = k < 0.15 ? 0.6 + k / 0.15 * 0.5 : 1.1 - (k - 0.15) * 0.15
+        ctx.save()
+        ctx.translate(p.x, p.y - k * 34); ctx.scale(sc, sc)
+        ctx.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4)
+        ctx.font = (p.bad ? '700 13px' : '800 20px') + ' "Segoe UI", sans-serif'
+        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(40,30,10,0.45)'
+        ctx.fillStyle = p.bad ? '#e8e0d4' : p.gold ? '#ffe066' : '#ffffff'
+        ctx.strokeText(p.text, 0, 0); ctx.fillText(p.text, 0, 0)
+        if (p.sub) { ctx.font = '700 12px "Segoe UI", sans-serif'; ctx.strokeText(p.sub, 0, 16); ctx.fillText(p.sub, 0, 16) }
+        ctx.restore()
+      }
+      ctx.globalAlpha = 1
+      drawTummy(now)
+      if (hunger < 0.28 && !GS.paused) {
+        const a = (0.28 - hunger) / 0.28 * (0.5 + 0.5 * Math.sin(now / 120))
+        const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.7)
+        v.addColorStop(0, 'rgba(255,0,0,0)'); v.addColorStop(1, 'rgba(220,40,40,' + (a * 0.35) + ')')
+        ctx.fillStyle = v; ctx.fillRect(0, 0, W, H)
+      }
+    }
+
+    // relative drag: the critter keeps its offset from your finger so it stays visible
+    addEventListener('pointerdown', e => {
+      if (GS.paused || !hero) return
+      drag = { ox: hero.x - e.clientX, oy: hero.y - e.clientY }
+      const d = Math.hypot(e.clientX - hero.x, e.clientY - hero.y)
+      if (d < hero.r * 1.6) drag = { ox: 0, oy: -40 }
+      hero.tx = e.clientX + drag.ox; hero.ty = e.clientY + drag.oy
+    })
+    addEventListener('pointermove', e => {
+      if (GS.paused || !drag || !hero) return
+      const a = arena()
+      hero.tx = clamp(e.clientX + drag.ox, a.x0 + hero.r, a.x1 - hero.r)
+      hero.ty = clamp(e.clientY + drag.oy, a.y0 + hero.r, a.y1 - hero.r)
+    })
+    addEventListener('pointerup', () => { drag = null })
+    addEventListener('pointercancel', () => { drag = null })
+`,
+  },
 }
