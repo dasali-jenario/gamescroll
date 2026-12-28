@@ -146,7 +146,8 @@
       const top = 92
       const s = Math.max(34, Math.min(56, (W - 24) / NSLOT - 10, H * 0.085))
       const gap = (W - NSLOT * s) / (NSLOT + 1)
-      const trayY = H - 14 - s * 1.5
+      // tray shows the front colony plus the next two in each column
+      const trayY = H - 10 - s * 2.06
       const slotY = trayY - s - 18
       const boardH = Math.max(120, slotY - 46 - top)
       const cell = Math.max(8, Math.floor(Math.min((W - 40) / COLS, boardH / ROWS)))
@@ -564,7 +565,8 @@
       // tray: front colonies tappable, the next one peeks out behind
       for (let i = 0; i < NCOL; i++) {
         const col = tray[i], x = colX(i)
-        if (col[1]) colonyBox(x + L.s * 0.1, L.trayY + L.s * 0.62, L.s * 0.8, col[1].k, col[1].n, { alpha: 0.45 })
+        if (col[2]) { const s2 = L.s * 0.6; colonyBox(x + (L.s - s2) / 2, L.trayY + L.s * 1.44, s2, col[2].k, col[2].n, { alpha: 0.6 }) }
+        if (col[1]) { const s1 = L.s * 0.72; colonyBox(x + (L.s - s1) / 2, L.trayY + L.s * 0.84, s1, col[1].k, col[1].n, { alpha: 0.8 }) }
         if (col[0]) {
           const p = col[0].pop, sc = p < 1 ? 0.7 + 0.3 * (1 - Math.pow(1 - p, 3)) * (1 + Math.sin(p * 9) * 0.06) : 1
           const s = L.s * sc
