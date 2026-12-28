@@ -338,4 +338,10 @@ export const officialCatalog: OfficialCatalogEntry[] = [
     tip: "Whack 10 moles. Average ms is your score!",
     accent: "#e76f51",
   },
+  {
+    id: "foodhunt",
+    title: "Food Hunt",
+    tip: "Tap a colony to send its ants after their color",
+    accent: "#ff6b3d",
+  },
 ]
