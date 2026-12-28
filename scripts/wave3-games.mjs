@@ -2192,7 +2192,7 @@ export const wave3Games = {
       const byColor = {}
       grid.forEach((g, i) => { (byColor[g.k] = byColor[g.k] || []).push(d[i]) })
       const chunks = []
-      const sizes = level === 0 ? [12, 15, 20] : [6, 8, 10, 12]
+      const sizes = level === 0 ? [6, 8, 10] : [5, 6, 8, 10]
       for (const k in byColor) {
         const ds = byColor[k].sort((a, b) => a - b)
         let i = 0
